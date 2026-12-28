@@ -36,3 +36,15 @@
 1. **我让 agent 做了什么**：实现 `returnBorrow` 与 `renewBorrow` 并跑全量回归、生成抽验单。
 2. **它错在哪**：evidence.md 第一版只在正文写了 4 次变异，却只给 AC-4.1 打了 `<!-- ev AC-4.1 mutation ... -->` 标记，AC-4.2~4.4 缺 mutation 标记。
 3. **我怎么发现的**：抽验单抽到 AC-4.2，我回查 `docs/iter-05/evidence.md` §3 发现 AC-4.2 的变异段落下没有标记，于是补齐 4 条 mutation 标记并重跑 `node tools/ac-coverage.mjs --iter 5`，确认「4 条 AC 全过」（时间 2026-12-28T21:43）。
+
+## 第 6 轮 · 袁慧恩
+
+1. **我让 agent 做了什么**：起草迭代 6 闸门 A 区的 3 条场景（AC-5.1~5.3），并核对 AC-5.3 的时钟拨动口径。
+2. **它错在哪**：AC-5.2 的 Then 只写「只返回 1 条借出中的记录」，没写 `total = 1`，也没写「items 中每条 status 都是 borrowed」；这样只要条数对，筛选错状态也能过。
+3. **我怎么发现的**：对着 `docs/grill/group-06-grill-20261228-2105-...md` 的 decisions 读 AC-5.2 原文，发现「返回结果中每条记录的状态都是借出中」，在 B 区判「改」，补进 A 区并让测试加 `every((r) => r.status === 'borrowed')` 与 `total` 断言（变异 2 把 `status = ?` 取反后立刻变红），随后跑 `node tools/approve.mjs 6 --by 袁慧恩` 签字（时间 2026-12-28T21:57）。
+
+## 第 6 轮 · 江旭丰
+
+1. **我让 agent 做了什么**：按 AC-5.1~5.3 实现 `listBorrows` 的 status 筛选、分页元信息与 overdue 标记，并跑全量回归与三次变异。
+2. **它错在哪**：AC-5.1 的测试第一版只断言 `items` 长度为 0，没断言 `total/page/pageSize`——旧接口返回 `{ items: [] }` 也能过，等于没验到分页元信息。
+3. **我怎么发现的**：跑 `pnpm exec vitest run tests/iter06.test.ts` 时发现 AC-5.1 在实现前就绿了（红证据缺失），回到 `tests/iter06.test.ts:52-55` 补上 total=0、page=1、pageSize=10 三条断言，再跑立刻变红（`expected undefined to be 0`），实现后才转绿（时间 2026-12-28T21:44）。

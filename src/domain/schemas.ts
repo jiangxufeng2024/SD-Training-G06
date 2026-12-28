@@ -22,3 +22,16 @@ export const rejectBorrowSchema = z.object({
 });
 
 export type RejectBorrowInput = z.infer<typeof rejectBorrowSchema>;
+
+export const listBorrowsQuerySchema = z.object({
+  status: z.enum(['pending', 'borrowed', 'rejected', 'returned']).optional(),
+  page: z.coerce.number().int().min(1, 'page 必须为正整数').optional(),
+  pageSize: z
+    .coerce.number()
+    .int()
+    .min(1, 'pageSize 必须为正整数')
+    .max(50, 'pageSize 不能超过 50')
+    .optional(),
+});
+
+export type ListBorrowsQueryInput = z.infer<typeof listBorrowsQuerySchema>;
