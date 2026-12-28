@@ -4,3 +4,7 @@ node_modules/
 .tmp/
 dist/
 coverage/
+
+.trace-iter
+*.sqlite
+*.sqlite-journal
