@@ -3,7 +3,7 @@ import { ZodError } from 'zod';
 import { limits } from './domain/config.js';
 import { AppError } from './domain/errors.js';
 import { Library } from './domain/library.js';
-import { createBookSchema, createBorrowSchema } from './domain/schemas.js';
+import { createBookSchema, createBorrowSchema, rejectBorrowSchema } from './domain/schemas.js';
 import type { Actor, Role } from './domain/types.js';
 import { openDatabase } from './infra/db.js';
 
@@ -40,6 +40,12 @@ function registerErrorHandler(app: App): void {
     }
     return reply.code(500).send({ reason: 'internal_error', message: '服务器内部错误' });
   });
+}
+
+function parseRecordId(params: unknown): number {
+  const id = Number((params as { id?: string }).id);
+  if (!Number.isInteger(id) || id <= 0) throw new AppError(400, 'validation_error', '记录编号不合法');
+  return id;
 }
 
 export async function buildApp(opts: AppOptions = {}): Promise<App> {
@@ -81,6 +87,21 @@ export async function buildApp(opts: AppOptions = {}): Promise<App> {
     const actor = actorOf(request);
     const items = library.listBorrows(actor.role === 'reader' ? actor.id : undefined);
     return { items };
+  });
+
+  app.post('/api/borrows/:id/approve', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'admin') throw new AppError(403, 'forbidden', '无权限：只有管理员可以审批');
+    const record = library.approveBorrow(parseRecordId(request.params), actor.id);
+    return { record };
+  });
+
+  app.post('/api/borrows/:id/reject', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'admin') throw new AppError(403, 'forbidden', '无权限：只有管理员可以审批');
+    const { reason } = rejectBorrowSchema.parse(request.body);
+    const record = library.rejectBorrow(parseRecordId(request.params), actor.id, reason);
+    return { record };
   });
 
   return app;

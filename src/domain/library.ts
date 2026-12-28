@@ -1,7 +1,7 @@
 import type { DB } from '../infra/db.js';
 import { limits as defaultLimits, type Limits } from './config.js';
 import { AppError } from './errors.js';
-import { checkBorrowEligibility, toDateStr } from './rules.js';
+import { addDays, checkBorrowEligibility, toDateStr } from './rules.js';
 import type { Book, BorrowRecord, BorrowStatus } from './types.js';
 import type { CreateBookInput } from './schemas.js';
 
@@ -120,6 +120,39 @@ export class Library {
         .prepare("INSERT INTO borrow_records (book_id, reader_id, status, created_at) VALUES (?, ?, 'pending', ?)")
         .run(bookId, readerId, this.clock().toISOString());
       return this.getRecordById(Number(info.lastInsertRowid)) as BorrowRecord;
+    });
+    return tx();
+  }
+
+  /** 管理员审批通过：pending → borrowed，记录审批人，应还日期 = 审批当日 + 借期（30 天）。 */
+  approveBorrow(recordId: number, adminId: string): BorrowRecord {
+    const tx = this.db.transaction((): BorrowRecord => {
+      const record = this.getRecordById(recordId);
+      if (!record) throw new AppError(404, 'not_found', '借阅记录不存在');
+      if (record.status !== 'pending') throw new AppError(409, 'invalid_state', '该记录不是待审批，不能审批');
+
+      const now = this.clock();
+      const dueDate = addDays(toDateStr(now), this.config.loanDays);
+      this.db
+        .prepare("UPDATE borrow_records SET status = 'borrowed', approved_by = ?, approved_at = ?, due_date = ? WHERE id = ?")
+        .run(adminId, now.toISOString(), dueDate, recordId);
+      return this.getRecordById(recordId) as BorrowRecord;
+    });
+    return tx();
+  }
+
+  /** 管理员驳回：pending → rejected，保存原因，并把申请时预占的 1 本可借数还回去。 */
+  rejectBorrow(recordId: number, adminId: string, reason: string): BorrowRecord {
+    const tx = this.db.transaction((): BorrowRecord => {
+      const record = this.getRecordById(recordId);
+      if (!record) throw new AppError(404, 'not_found', '借阅记录不存在');
+      if (record.status !== 'pending') throw new AppError(409, 'invalid_state', '该记录不是待审批，不能审批');
+
+      this.db
+        .prepare("UPDATE borrow_records SET status = 'rejected', approved_by = ?, approved_at = ?, reject_reason = ? WHERE id = ?")
+        .run(adminId, this.clock().toISOString(), reason, recordId);
+      this.db.prepare('UPDATE books SET available_copies = available_copies + 1 WHERE id = ?').run(record.bookId);
+      return this.getRecordById(recordId) as BorrowRecord;
     });
     return tx();
   }

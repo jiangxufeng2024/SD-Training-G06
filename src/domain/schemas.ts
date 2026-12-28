@@ -16,3 +16,9 @@ export const createBorrowSchema = z.object({
 });
 
 export type CreateBorrowInput = z.infer<typeof createBorrowSchema>;
+
+export const rejectBorrowSchema = z.object({
+  reason: z.string().trim().min(1, '驳回原因不能为空'),
+});
+
+export type RejectBorrowInput = z.infer<typeof rejectBorrowSchema>;
