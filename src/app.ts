@@ -3,7 +3,7 @@ import { ZodError } from 'zod';
 import { limits } from './domain/config.js';
 import { AppError } from './domain/errors.js';
 import { Library } from './domain/library.js';
-import { createBookSchema, createBorrowSchema, rejectBorrowSchema } from './domain/schemas.js';
+import { createBookSchema, createBorrowSchema, listBorrowsQuerySchema, rejectBorrowSchema } from './domain/schemas.js';
 import type { Actor, Role } from './domain/types.js';
 import { openDatabase } from './infra/db.js';
 
@@ -85,8 +85,11 @@ export async function buildApp(opts: AppOptions = {}): Promise<App> {
 
   app.get('/api/borrows', async (request) => {
     const actor = actorOf(request);
-    const items = library.listBorrows(actor.role === 'reader' ? actor.id : undefined);
-    return { items };
+    const query = listBorrowsQuerySchema.parse(request.query);
+    return library.listBorrows({
+      ...query,
+      readerId: actor.role === 'reader' ? actor.id : undefined,
+    });
   });
 
   app.post('/api/borrows/:id/approve', async (request) => {

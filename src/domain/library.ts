@@ -2,7 +2,7 @@ import type { DB } from '../infra/db.js';
 import { limits as defaultLimits, type Limits } from './config.js';
 import { AppError } from './errors.js';
 import { addDays, checkBorrowEligibility, isOverdue, toDateStr } from './rules.js';
-import type { Book, BorrowRecord, BorrowStatus } from './types.js';
+import type { Book, BorrowRecord, BorrowStatus, BorrowView } from './types.js';
 import type { CreateBookInput } from './schemas.js';
 
 interface BookRow {
@@ -192,11 +192,44 @@ export class Library {
     return tx();
   }
 
-  /** 迭代 2 的最小读取口：读者看自己的全部记录，管理员看全部。筛选/分页/逾期留给迭代 6。 */
-  listBorrows(readerId?: string): BorrowRecord[] {
-    const rows = readerId
-      ? (this.db.prepare('SELECT * FROM borrow_records WHERE reader_id = ? ORDER BY id ASC').all(readerId) as BorrowRow[])
-      : (this.db.prepare('SELECT * FROM borrow_records ORDER BY id ASC').all() as BorrowRow[]);
-    return rows.map(mapRecord);
+  /** 借阅记录查询：按 status 可选筛选、按 page/pageSize 分页，读时计算每条记录的 overdue。 */
+  listBorrows(query: ListBorrowsQuery = {}): ListBorrowsResult {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? this.config.defaultPageSize;
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (query.readerId) {
+      where.push('reader_id = ?');
+      params.push(query.readerId);
+    }
+    if (query.status) {
+      where.push('status = ?');
+      params.push(query.status);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const total = (this.db.prepare(`SELECT COUNT(*) AS c FROM borrow_records ${whereSql}`).get(...params) as { c: number }).c;
+    const rows = this.db
+      .prepare(`SELECT * FROM borrow_records ${whereSql} ORDER BY id ASC LIMIT ? OFFSET ?`)
+      .all(...params, pageSize, (page - 1) * pageSize) as BorrowRow[];
+    const now = this.clock();
+    const items: BorrowView[] = rows.map((row) => ({
+      ...mapRecord(row),
+      overdue: isOverdue(row.status, row.due_date, now),
+    }));
+    return { items, total, page, pageSize };
   }
+}
+
+export interface ListBorrowsQuery {
+  status?: BorrowStatus;
+  page?: number;
+  pageSize?: number;
+  readerId?: string;
+}
+
+export interface ListBorrowsResult {
+  items: BorrowView[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
