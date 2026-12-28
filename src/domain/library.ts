@@ -1,7 +1,7 @@
 import type { DB } from '../infra/db.js';
 import { limits as defaultLimits, type Limits } from './config.js';
 import { AppError } from './errors.js';
-import { addDays, checkBorrowEligibility, toDateStr } from './rules.js';
+import { addDays, checkBorrowEligibility, isOverdue, toDateStr } from './rules.js';
 import type { Book, BorrowRecord, BorrowStatus } from './types.js';
 import type { CreateBookInput } from './schemas.js';
 
@@ -152,6 +152,41 @@ export class Library {
         .prepare("UPDATE borrow_records SET status = 'rejected', approved_by = ?, approved_at = ?, reject_reason = ? WHERE id = ?")
         .run(adminId, this.clock().toISOString(), reason, recordId);
       this.db.prepare('UPDATE books SET available_copies = available_copies + 1 WHERE id = ?').run(record.bookId);
+      return this.getRecordById(recordId) as BorrowRecord;
+    });
+    return tx();
+  }
+
+  /** 读者归还：borrowed → returned，记录归还时间，并把 1 本可借数加回去。 */
+  returnBorrow(recordId: number, readerId: string): BorrowRecord {
+    const tx = this.db.transaction((): BorrowRecord => {
+      const record = this.getRecordById(recordId);
+      if (!record) throw new AppError(404, 'not_found', '借阅记录不存在');
+      if (record.readerId !== readerId) throw new AppError(403, 'forbidden', '无权限：只能操作自己的借阅记录');
+      if (record.status !== 'borrowed') throw new AppError(409, 'invalid_state', '该记录不是借出中');
+
+      const now = this.clock();
+      this.db.prepare("UPDATE borrow_records SET status = 'returned', returned_at = ? WHERE id = ?").run(now.toISOString(), recordId);
+      this.db.prepare('UPDATE books SET available_copies = available_copies + 1 WHERE id = ?').run(record.bookId);
+      return this.getRecordById(recordId) as BorrowRecord;
+    });
+    return tx();
+  }
+
+  /** 读者续借：只允许 borrowed、未逾期、续借次数未达上限（1 次）的记录，应还日期延后 30 天。 */
+  renewBorrow(recordId: number, readerId: string): BorrowRecord {
+    const tx = this.db.transaction((): BorrowRecord => {
+      const record = this.getRecordById(recordId);
+      if (!record) throw new AppError(404, 'not_found', '借阅记录不存在');
+      if (record.readerId !== readerId) throw new AppError(403, 'forbidden', '无权限：只能操作自己的借阅记录');
+      if (record.status !== 'borrowed') throw new AppError(409, 'invalid_state', '该记录不是借出中');
+      if (record.renewCount >= this.config.maxRenewals) throw new AppError(409, 'renew_limit', '每本只能续借 1 次');
+
+      const now = this.clock();
+      if (isOverdue(record.status, record.dueDate, now)) throw new AppError(409, 'overdue', '已逾期，不能续借');
+
+      const newDueDate = addDays(record.dueDate as string, this.config.renewDays);
+      this.db.prepare('UPDATE borrow_records SET due_date = ?, renew_count = renew_count + 1 WHERE id = ?').run(newDueDate, recordId);
       return this.getRecordById(recordId) as BorrowRecord;
     });
     return tx();

@@ -104,5 +104,19 @@ export async function buildApp(opts: AppOptions = {}): Promise<App> {
     return { record };
   });
 
+  app.post('/api/borrows/:id/return', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'reader') throw new AppError(403, 'forbidden', '无权限：只有读者可以归还图书');
+    const record = library.returnBorrow(parseRecordId(request.params), actor.id);
+    return { record };
+  });
+
+  app.post('/api/borrows/:id/renew', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'reader') throw new AppError(403, 'forbidden', '无权限：只有读者可以续借图书');
+    const record = library.renewBorrow(parseRecordId(request.params), actor.id);
+    return { record };
+  });
+
   return app;
 }

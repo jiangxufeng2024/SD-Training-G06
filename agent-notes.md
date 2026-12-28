@@ -24,3 +24,15 @@
 1. **我让 agent 做了什么**：起草迭代 3 闸门 A 区 3 条场景，并核对 AC-3.1/3.2 的 Given 与 decisions 原文一致。
 2. **它错在哪**：AC-3.3 第一版只写「审批被拒、提示无权限」，没给 403 与 reason=forbidden；AC-3.2 的驳回原因一开始写成可选，与 When 里的「并填写原因」不一致。
 3. **我怎么发现的**：对照 PRD 权限矩阵与 decisions 的 AC-3.2/3.3 逐条读，发现无法区分 401（未登录）与 403（越权），于是在 B 区判 AC-3.3「改」，写明 403 + forbidden + message 含「无权限」+ 记录仍 pending，并让 `rejectBorrowSchema` 的 reason 必填，然后跑 `node tools/approve.mjs 3 --by 袁慧恩` 签字（时间 2026-12-28T21:42）。
+
+## 第 5 轮 · 江旭丰
+
+1. **我让 agent 做了什么**：起草迭代 5 闸门 A 区的 4 条场景（AC-4.1~4.4），并按 decisions 核对 AC-4.2 的「可借数仍为 2」。
+2. **它错在哪**：AC-4.3 第一版把「2026-12-31 续借后延后 30 天」手算成 2027-01-31，和 decisions 原文的 2027-01-30 不一致；AC-4.4 的 Given 也没写清首次续借是在 2026-12-15 完成的。
+3. **我怎么发现的**：用 `node -e "console.log(new Date(Date.UTC(2026,11,31)+30*86400000).toISOString().slice(0,10))"` 复算得到 2027-01-30，回到 B 区把 AC-4.3 的 Then 改回 2027-01-30，并让测试同时断言续借前 2026-12-31 与续借后 2027-01-30，随后跑 `node tools/approve.mjs 5 --by 江旭丰` 签字（时间 2026-12-28T21:50）。
+
+## 第 5 轮 · 袁慧恩
+
+1. **我让 agent 做了什么**：实现 `returnBorrow` 与 `renewBorrow` 并跑全量回归、生成抽验单。
+2. **它错在哪**：evidence.md 第一版只在正文写了 4 次变异，却只给 AC-4.1 打了 `<!-- ev AC-4.1 mutation ... -->` 标记，AC-4.2~4.4 缺 mutation 标记。
+3. **我怎么发现的**：抽验单抽到 AC-4.2，我回查 `docs/iter-05/evidence.md` §3 发现 AC-4.2 的变异段落下没有标记，于是补齐 4 条 mutation 标记并重跑 `node tools/ac-coverage.mjs --iter 5`，确认「4 条 AC 全过」（时间 2026-12-28T21:43）。
