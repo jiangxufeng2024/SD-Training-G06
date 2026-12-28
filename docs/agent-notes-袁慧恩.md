@@ -5,3 +5,14 @@
 1. **我让 agent 做了什么**：跑 `node tools/spot-check.mjs --iter 2` 生成抽验单，并核对 evidence.md 的红/绿/变异记录。
 2. **它错在哪**：第一次生成抽验单时 evidence.md 还没写，抽验单里「红证据/绿证据=缺、本轮有变异记录=否」，前置核验全是 ✗；另外它只打算在 evidence.md 写「测试通过」，没贴变异失败原文。
 3. **我怎么发现的**：读抽验单 `docs/iter-02/spot-check-...md` 第 15 行「✗ 先补证据」和「⚠ 本轮还没有变异记录」，于是先补 `evidence.md` 的 `<!-- ev ... -->` 标记与两次手工变异（AC-2.2 变异 `<=`→`<`、AC-2.3 变异 `>=`→`>`，均变红后还原），再重新生成抽验单变成「✓ 可以抽验」（时间 2026-12-28T21:35）。
+## 第 3 轮 · 江旭丰
+
+1. **我让 agent 做了什么**：按 AC-3.1 / AC-3.2 实现 `approveBorrow` 与 `rejectBorrow`，并在两条路由上做管理员角色校验。
+2. **它错在哪**：把数据库列名 `book_id` 直接当成领域对象字段用（`record.book_id`），`tsc --noEmit` 报 TS2551：`Property 'book_id' does not exist on type 'BorrowRecord'`。
+3. **我怎么发现的**：实现后先跑 `pnpm exec tsc --noEmit`，看到 `src/domain/library.ts(154,107)` 报错，按提示改成 `record.bookId` 后 `pnpm verify` 13 个测试全绿（时间 2026-12-28T21:38）。
+
+## 第 3 轮 · 袁慧恩
+
+1. **我让 agent 做了什么**：起草迭代 3 闸门 A 区 3 条场景，并核对 AC-3.1/3.2 的 Given 与 decisions 原文一致。
+2. **它错在哪**：AC-3.3 第一版只写「审批被拒、提示无权限」，没给 403 与 reason=forbidden；AC-3.2 的驳回原因一开始写成可选，与 When 里的「并填写原因」不一致。
+3. **我怎么发现的**：对照 PRD 权限矩阵与 decisions 的 AC-3.2/3.3 逐条读，发现无法区分 401（未登录）与 403（越权），于是在 B 区判 AC-3.3「改」，写明 403 + forbidden + message 含「无权限」+ 记录仍 pending，并让 `rejectBorrowSchema` 的 reason 必填，然后跑 `node tools/approve.mjs 3 --by 袁慧恩` 签字（时间 2026-12-28T21:42）。

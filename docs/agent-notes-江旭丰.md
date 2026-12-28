@@ -5,3 +5,14 @@
 1. **我让 agent 做了什么**：按 US-1 / US-2 起草迭代 2 押门 A 区的 5 条场景，并为 AC-1.2、AC-2.3 写验收断言。
 2. **它错在哪**：第一版只把「请求被拒」写成 400/409，没写 `message` 要含什么；AC-2.3 的 Given 只写「另一本书」，没写清是书四（可借数 1），分不清被上限拦还是同书拦。
 3. **我怎么发现的**：对照 `docs/grill/group-06-grill-20261228-2105-...md` 的 decisions 逐条读，发现 AC-1.2 的 Then 少了「馆藏数必须为正整数」文案、AC-2.3 的 When 对象不明确，于是在 B 区判「改」并把口径写进 A 区，再跑 `node tools/approve.mjs 2 --by 江旭丰` 签字（时间 2026-12-28T21:32）。
+## 第 3 轮 · 江旭丰
+
+1. **我让 agent 做了什么**：按 AC-3.1 / AC-3.2 实现 `approveBorrow` 与 `rejectBorrow`，并在两条路由上做管理员角色校验。
+2. **它错在哪**：把数据库列名 `book_id` 直接当成领域对象字段用（`record.book_id`），`tsc --noEmit` 报 TS2551：`Property 'book_id' does not exist on type 'BorrowRecord'`。
+3. **我怎么发现的**：实现后先跑 `pnpm exec tsc --noEmit`，看到 `src/domain/library.ts(154,107)` 报错，按提示改成 `record.bookId` 后 `pnpm verify` 13 个测试全绿（时间 2026-12-28T21:38）。
+
+## 第 3 轮 · 袁慧恩
+
+1. **我让 agent 做了什么**：起草迭代 3 闸门 A 区 3 条场景，并核对 AC-3.1/3.2 的 Given 与 decisions 原文一致。
+2. **它错在哪**：AC-3.3 第一版只写「审批被拒、提示无权限」，没给 403 与 reason=forbidden；AC-3.2 的驳回原因一开始写成可选，与 When 里的「并填写原因」不一致。
+3. **我怎么发现的**：对照 PRD 权限矩阵与 decisions 的 AC-3.2/3.3 逐条读，发现无法区分 401（未登录）与 403（越权），于是在 B 区判 AC-3.3「改」，写明 403 + forbidden + message 含「无权限」+ 记录仍 pending，并让 `rejectBorrowSchema` 的 reason 必填，然后跑 `node tools/approve.mjs 3 --by 袁慧恩` 签字（时间 2026-12-28T21:42）。
