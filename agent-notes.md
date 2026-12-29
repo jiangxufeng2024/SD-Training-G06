@@ -37,3 +37,15 @@
 1. **我让 agent 做了什么**：把 `register` 改成 `db.transaction(...).immediate()` 整体包住，加重复报名 409 翻译，并按 A3 做 3 次变异后还原。
 2. **它错在哪**：第一版把 `getActivityView(activityId)` 放在事务外、只把 INSERT 放进事务，等于查重和查名额之间仍有窗口（TOCTOU）；变异 1 改动的是 6 空格缩进的三行，第一次还原没核对缩进。
 3. **我怎么发现的**：对照闸门 A1 的「一个 IMMEDIATE 事务里完成 截止检查 → 查重 → 名额/候补写入」逐行读 `src/domain/activity-service.ts:86-118`，发现 `getActivityView` 在事务外，把它搬进 `run` 回调并改用 `.immediate()`；还原后跑 `grep -n "findRegistration(activityId, memberId)\|>= activity.capacity"` 确认两处都在，`pnpm verify` 得 `Tests  16 passed (16)`（时间 2026-12-29T09:57）。
+
+## 第 6 轮 · 袁慧恩
+
+1. **我让 agent 做了什么**：起草迭代 6（半天 6）闸门 A 区的 3 条场景（AC-2.4、AC-3.1、AC-4.3），写 `tests/iter06.test.ts`。
+2. **它错在哪**：第一版 AC-2.4 只写到「第 3 场被拒」，没写「取消候补中的活动二后再报活动三 → 201 confirmed」；AC-3.1 的 Then 起初只写「B 变已报名」，漏了「C 的候补序号变 1」与「已报名仍 30」。
+3. **我怎么发现的**：对着 PRD AC-2.4 的「已取消的不算」与 AC-3.1 的「C 的候补序号变为 1、已报名人数仍为 30」逐句核，B 区判「改」把两处补进 A1（`tests/iter06.test.ts:91-127`、`129-163`），再签 `node tools/approve.mjs 6 --by 袁慧恩`（时间 2026-12-29T10:00）。
+
+## 第 6 轮 · 江旭丰
+
+1. **我让 agent 做了什么**：实现限报 2 场检查（`register` 的第三道闸）、`cancel` 的取消 + 候补第 1 名递补 + 序号重排、`listMyRegistrations` 查询，并按 A3 做 4 次变异后还原。
+2. **它错在哪**：第一版 `countActiveByMember` 把该同学的全部记录都数进去（含 `cancelled`），AC-2.4 的尾巴「取消活动二后再报活动三」照样返回 409；另外 `countActiveByMember` 第一版放在 `src/domain/activity-service.ts:200` 之外、与 `findRegistration` 查重顺序写反了，先限报会先报「最多同时报 2 场」而不是「已报名该活动」。
+3. **我怎么发现的**：跑 `tests/iter06.test.ts` 时 AC-2.4 在「取消后重报」那步拿到 409，打开 `countActiveByMember` 的 SQL 发现少了 `status IN ('confirmed', 'waitlisted')` 条件，补上后重跑；再对照闸门 A0 的检查顺序「截止 → 重复 → 限报 → 名额」核对 `src/domain/activity-service.ts:100-113`，确认限报在查重之后，`pnpm verify` 得 `Tests  19 passed (19)`（时间 2026-12-29T10:00）。

@@ -92,5 +92,17 @@ export async function buildApp(opts: AppOptions = {}): Promise<App> {
     return { items: service.listRegistrations(parseActivityId(request.params)) };
   });
 
+  app.post('/api/activities/:id/cancel', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'member') throw new AppError(403, 'forbidden', '无权限：只有同学可以取消自己的报名');
+    return { registration: service.cancel(parseActivityId(request.params), actor.id) };
+  });
+
+  app.get('/api/me/registrations', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'member') throw new AppError(403, 'forbidden', '无权限：只有同学可以查看自己的报名记录');
+    return { items: service.listMyRegistrations(actor.id) };
+  });
+
   return app;
 }

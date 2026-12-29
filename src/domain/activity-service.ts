@@ -2,7 +2,7 @@ import type { DB } from '../infra/db.js';
 import type { Limits } from './config.js';
 import { AppError } from './errors.js';
 import { isRegistrationClosed, nextWaitlistSeq } from './rules.js';
-import type { ActivityStatus, ActivityView, Registration, RegistrationStatus } from './types.js';
+import type { ActivityStatus, ActivityView, MyRegistrationView, Registration, RegistrationStatus } from './types.js';
 
 interface ActivityRow {
   id: number;
@@ -104,6 +104,10 @@ export class ActivityService {
       if (this.findRegistration(activityId, memberId)) {
         throw new AppError(409, 'already_registered', '已报名该活动');
       }
+      // 每人最多同时持有 2 场有效报名（已报名 + 候补中；已取消不算）
+      if (this.countActiveByMember(memberId) >= this.limits.maxActiveSignupsPerMember) {
+        throw new AppError(409, 'registration_limit', `最多同时报 ${this.limits.maxActiveSignupsPerMember} 场`);
+      }
       if (activity.confirmedCount >= activity.capacity) {
         const seqs = this.db
           .prepare(`SELECT waitlist_seq FROM registrations WHERE activity_id = ? AND status = 'waitlisted' ORDER BY waitlist_seq`)
@@ -146,6 +150,58 @@ export class ActivityService {
       )
       .all(activityId) as RegistrationRow[];
     return rows.map(toRegistration);
+  }
+
+  /** 同学取消自己的报名：已报名者取消后，候补第 1 名自动递补为已报名，剩余候补序号前移重排。 */
+  cancel(activityId: number, memberId: string): Registration {
+    const run = this.db.transaction((): Registration => {
+      this.getActivityView(activityId);
+      const existing = this.findRegistration(activityId, memberId);
+      if (!existing || existing.status === 'cancelled') {
+        throw new AppError(404, 'registration_not_found', '未找到有效报名记录');
+      }
+      this.db.prepare(`UPDATE registrations SET status = 'cancelled', waitlist_seq = NULL WHERE id = ?`).run(existing.id);
+      if (existing.status === 'confirmed') {
+        const first = this.db
+          .prepare(`SELECT * FROM registrations WHERE activity_id = ? AND status = 'waitlisted' ORDER BY waitlist_seq ASC, id ASC LIMIT 1`)
+          .get(activityId) as RegistrationRow | undefined;
+        if (first) {
+          this.db.prepare(`UPDATE registrations SET status = 'confirmed', waitlist_seq = NULL WHERE id = ?`).run(first.id);
+        }
+      }
+      this.renumberWaitlist(activityId);
+      return this.getRegistration(existing.id);
+    });
+    return run.immediate();
+  }
+
+  /** 同学查看自己的报名记录：只含本人记录（含已取消），带活动名称。 */
+  listMyRegistrations(memberId: string): MyRegistrationView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.*, a.title AS activity_title
+         FROM registrations r JOIN activities a ON a.id = r.activity_id
+         WHERE r.member_id = ? ORDER BY r.id ASC`,
+      )
+      .all(memberId) as Array<RegistrationRow & { activity_title: string }>;
+    return rows.map((row) => ({ ...toRegistration(row), activityTitle: row.activity_title }));
+  }
+
+  /** 把某活动的候补队列按原序号升序重排为 1..n（取消/递补后调用，保持序号连续）。 */
+  private renumberWaitlist(activityId: number): void {
+    const rows = this.db
+      .prepare(`SELECT id FROM registrations WHERE activity_id = ? AND status = 'waitlisted' ORDER BY waitlist_seq ASC, id ASC`)
+      .all(activityId) as Array<{ id: number }>;
+    const update = this.db.prepare(`UPDATE registrations SET waitlist_seq = ? WHERE id = ?`);
+    rows.forEach((row, index) => update.run(index + 1, row.id));
+  }
+
+  /** 某同学当前的有效报名数（已报名 + 候补中；已取消不计入限报 2 场）。 */
+  private countActiveByMember(memberId: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM registrations WHERE member_id = ? AND status IN ('confirmed', 'waitlisted')`)
+      .get(memberId) as { n: number };
+    return row.n;
   }
 
   getRegistration(registrationId: number): Registration {
