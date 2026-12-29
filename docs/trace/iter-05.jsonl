@@ -1,0 +1,10 @@
+{"t":"2026-12-29T01:58:01.584Z","iter":5,"who":"system","kind":"verify","cmd":"ac-coverage --iter 5","result":"green","waived":1,"waiver":"AC-2.7 红证据 → 单线程同步 SQLite 下两条报名天然串行，迭代 3 的同步实现已满足并发结果、本轮无法先红；AC-2.7 的断言改由变异 2 与「confirmed 恰 30 条」反向验证","h":"5c87b666b48fab7d"}
+{"t":"2026-12-29T09:57:00+08:00","iter":5,"who":"human","kind":"instruction","text":"迭代 5 做重复报名幂等 + 两人同时抢最后 1 个名额（AC-2.2、AC-2.7）；并发用事务包住查重与写入。","h":"174c86a624588d83"}
+{"t":"2026-12-29T09:57:10+08:00","iter":5,"who":"agent","kind":"tool","tool":"approve","cmd":"node tools/approve.mjs 5 --by 江旭丰","result":"ok","h":"28d29fab8bd9e0d0"}
+{"t":"2026-12-29T09:57:20+08:00","iter":5,"who":"system","kind":"verify","cmd":"pnpm exec vitest run tests/iter05.test.ts","result":"red","note":"AC-2.2 500≠409；AC-2.7 已绿（单线程同步，红豁免见闸门 A0）","h":"2267e2bd3ba132dc"}
+{"t":"2026-12-29T09:57:25+08:00","iter":5,"who":"human","kind":"correction","text":"AC-2.7 先绿就拿红豁免，别编假红；但要用 >= 改 > 的变异证明超员时断言能变红。","h":"d5f2641af699d8f9"}
+{"t":"2026-12-29T09:57:30+08:00","iter":5,"who":"agent","kind":"tool","tool":"write","cmd":"register 改为 db.transaction(...).immediate() + 重复报名 409 already_registered","result":"ok","h":"bbb68a4eebe24d9a"}
+{"t":"2026-12-29T09:57:35+08:00","iter":5,"who":"system","kind":"verify","cmd":"pnpm verify","result":"green","note":"16 passed","h":"4f10e4b01abf08b9"}
+{"t":"2026-12-29T09:57:40+08:00","iter":5,"who":"human","kind":"correction","text":"变异还原后要 grep 确认 findRegistration(activityId, memberId) 与 >= activity.capacity 两处都在，别靠印象。","h":"dabbdaa7caa4cda8"}
+{"t":"2026-12-29T09:57:50+08:00","iter":5,"who":"agent","kind":"tool","tool":"write","cmd":"3 次变异（删查重、>= 改 >、查重条件改 nobody）并还原","result":"ok","h":"578c87e318c0f699"}
+{"t":"2026-12-29T01:58:27.542Z","iter":5,"who":"system","kind":"verify","cmd":"ac-coverage --iter 5","result":"green","waived":1,"waiver":"AC-2.7 红证据 → 单线程同步 SQLite 下两条报名天然串行，迭代 3 的同步实现已满足并发结果、本轮无法先红；AC-2.7 的断言改由变异 2 与「confirmed 恰 30 条」反向验证","h":"bc0e34904a5533c2"}
