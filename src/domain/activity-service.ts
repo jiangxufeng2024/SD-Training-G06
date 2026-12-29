@@ -1,0 +1,116 @@
+import type { DB } from '../infra/db.js';
+import type { Limits } from './config.js';
+import { AppError } from './errors.js';
+import { isRegistrationClosed } from './rules.js';
+import type { ActivityStatus, ActivityView, Registration, RegistrationStatus } from './types.js';
+
+interface ActivityRow {
+  id: number;
+  title: string;
+  capacity: number;
+  deadline: string;
+  status: ActivityStatus;
+  created_at: string;
+  confirmed_count: number;
+  waitlist_count: number;
+}
+
+interface RegistrationRow {
+  id: number;
+  activity_id: number;
+  member_id: string;
+  status: RegistrationStatus;
+  waitlist_seq: number | null;
+  created_at: string;
+}
+
+function toActivityView(row: ActivityRow): ActivityView {
+  return {
+    id: row.id,
+    title: row.title,
+    capacity: row.capacity,
+    deadline: row.deadline,
+    status: row.status,
+    createdAt: row.created_at,
+    confirmedCount: row.confirmed_count,
+    waitlistCount: row.waitlist_count,
+  };
+}
+
+function toRegistration(row: RegistrationRow): Registration {
+  return {
+    id: row.id,
+    activityId: row.activity_id,
+    memberId: row.member_id,
+    status: row.status,
+    waitlistSeq: row.waitlist_seq,
+    createdAt: row.created_at,
+  };
+}
+
+export interface CreateActivityInput {
+  title: string;
+  capacity: number;
+  deadline: string;
+}
+
+/** 活动 + 计数 的公共 SELECT（列表与单条查询共用，避免两处计数口径漂移） */
+const ACTIVITY_SELECT = `
+  SELECT a.*,
+    (SELECT COUNT(*) FROM registrations r WHERE r.activity_id = a.id AND r.status = 'confirmed') AS confirmed_count,
+    (SELECT COUNT(*) FROM registrations r WHERE r.activity_id = a.id AND r.status = 'waitlisted') AS waitlist_count
+  FROM activities a
+`;
+
+export class ActivityService {
+  constructor(
+    private readonly db: DB,
+    private readonly now: () => Date,
+    private readonly limits: Limits,
+  ) {}
+
+  createActivity(input: CreateActivityInput): ActivityView {
+    const info = this.db
+      .prepare(`INSERT INTO activities (title, capacity, deadline, status, created_at) VALUES (?, ?, ?, 'open', ?)`)
+      .run(input.title, input.capacity, new Date(input.deadline).toISOString(), this.now().toISOString());
+    return this.getActivityView(Number(info.lastInsertRowid));
+  }
+
+  listActivities(): ActivityView[] {
+    const rows = this.db.prepare(`${ACTIVITY_SELECT} ORDER BY a.id`).all() as ActivityRow[];
+    return rows.map(toActivityView);
+  }
+
+  getActivityView(activityId: number): ActivityView {
+    const row = this.db.prepare(`${ACTIVITY_SELECT} WHERE a.id = ?`).get(activityId) as ActivityRow | undefined;
+    if (!row) throw new AppError(404, 'activity_not_found', '活动不存在');
+    return toActivityView(row);
+  }
+
+  /** 同学报名：截止/关闭检查 → 名额检查 → 写入已报名记录。 */
+  register(activityId: number, memberId: string): Registration {
+    const activity = this.getActivityView(activityId);
+    if (
+      isRegistrationClosed({
+        status: activity.status,
+        deadlineMs: Date.parse(activity.deadline),
+        nowMs: this.now().getTime(),
+      })
+    ) {
+      throw new AppError(409, 'registration_closed', '报名已截止或已关闭');
+    }
+    if (activity.confirmedCount >= activity.capacity) {
+      throw new AppError(409, 'activity_full', '活动名额已满，候补功能尚未开放');
+    }
+    const info = this.db
+      .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'confirmed', NULL, ?)`)
+      .run(activityId, memberId, this.now().toISOString());
+    return this.getRegistration(Number(info.lastInsertRowid));
+  }
+
+  getRegistration(registrationId: number): Registration {
+    const row = this.db.prepare(`SELECT * FROM registrations WHERE id = ?`).get(registrationId) as RegistrationRow | undefined;
+    if (!row) throw new AppError(404, 'registration_not_found', '报名记录不存在');
+    return toRegistration(row);
+  }
+}

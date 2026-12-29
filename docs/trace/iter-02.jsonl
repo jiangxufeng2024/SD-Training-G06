@@ -1,0 +1,10 @@
+{"t":"2026-12-29T01:52:08.861Z","iter":2,"who":"system","kind":"verify","cmd":"ac-coverage --iter 2","result":"green","waived":0,"h":"dd69fe5e4000d3d4"}
+{"t":"2026-12-29T09:31:00+08:00","iter":2,"who":"human","kind":"instruction","text":"先写迭代 2（半天 2）的闸门：组织者发布活动 + 同学报名这条垂直切片 4 条 AC（AC-1.1、AC-1.2、AC-2.1、AC-2.3），把容量为 0 与截止边界立住。","h":"fee8139186867916"}
+{"t":"2026-12-29T09:50:00+08:00","iter":2,"who":"agent","kind":"tool","tool":"approve","cmd":"node tools/approve.mjs 2 --by 江旭丰","result":"ok","h":"a4fe6d1d3c7ab05a"}
+{"t":"2026-12-29T09:50:00+08:00","iter":2,"who":"agent","kind":"tool","tool":"write","cmd":"写 tests/iter02.test.ts 与 tests/unit/rules.test.ts","result":"ok","h":"6ec102d4af6170de"}
+{"t":"2026-12-29T09:50:30+08:00","iter":2,"who":"system","kind":"verify","cmd":"pnpm exec vitest run tests/iter02.test.ts tests/unit/rules.test.ts","result":"red","note":"2 个测试文件加载失败（src 尚未实现）","h":"e7878e90dd9df537"}
+{"t":"2026-12-29T09:50:40+08:00","iter":2,"who":"human","kind":"correction","text":"AC-2.3 只验“截止后被拒”不够：截止时刻整点也要算截止、截止前 1 秒还要能报；已关闭分支留到迭代 3 跟 AC-1.4 一起验。","h":"e1db59964404c41a"}
+{"t":"2026-12-29T09:51:00+08:00","iter":2,"who":"agent","kind":"tool","tool":"write","cmd":"实现 src/domain/rules.ts、schemas.ts、activity-service.ts、infra/db.ts、app.ts、server.ts","result":"ok","h":"838ff2b34214e9eb"}
+{"t":"2026-12-29T09:51:30+08:00","iter":2,"who":"system","kind":"verify","cmd":"pnpm exec tsc --noEmit && pnpm exec vitest run tests/iter02.test.ts tests/unit/rules.test.ts","result":"green","note":"8 passed","h":"d9cb1b1c60515d7a"}
+{"t":"2026-12-29T09:51:40+08:00","iter":2,"who":"human","kind":"correction","text":"容量变异不能只把 positive 删掉就完：数据库 CHECK 会兜住变成 500，看的是有没有从 400 变红；变异要写清楚是 500≠400。","h":"da3c77f56f556644"}
+{"t":"2026-12-29T09:51:50+08:00","iter":2,"who":"agent","kind":"tool","tool":"write","cmd":"两次变异（截止判定 >=→>、容量校验 positive→min(-100)）并还原","result":"ok","h":"595fdf83611343a0"}
