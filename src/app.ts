@@ -62,7 +62,8 @@ export async function buildApp(opts: AppOptions = {}): Promise<App> {
   app.get('/api/health', async () => ({ ok: true }));
 
   app.post('/api/activities', async (request, reply) => {
-    actorOf(request);
+    const actor = actorOf(request);
+    if (actor.role !== 'organizer') throw new AppError(403, 'forbidden', '无权限：只有组织者可以发布活动');
     const input = createActivitySchema.parse(request.body);
     return reply.code(201).send({ activity: service.createActivity(input) });
   });
@@ -72,10 +73,23 @@ export async function buildApp(opts: AppOptions = {}): Promise<App> {
     return { items: service.listActivities() };
   });
 
+  app.post('/api/activities/:id/close', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'organizer') throw new AppError(403, 'forbidden', '无权限：只有组织者可以关闭报名');
+    return { activity: service.closeActivity(parseActivityId(request.params)) };
+  });
+
   app.post('/api/activities/:id/registrations', async (request, reply) => {
     const actor = actorOf(request);
+    if (actor.role !== 'member') throw new AppError(403, 'forbidden', '无权限：只有同学可以报名');
     const registration = service.register(parseActivityId(request.params), actor.id);
     return reply.code(201).send({ registration });
+  });
+
+  app.get('/api/activities/:id/registrations', async (request) => {
+    const actor = actorOf(request);
+    if (actor.role !== 'organizer') throw new AppError(403, 'forbidden', '无权限：只有组织者可以查看完整名单');
+    return { items: service.listRegistrations(parseActivityId(request.params)) };
   });
 
   return app;

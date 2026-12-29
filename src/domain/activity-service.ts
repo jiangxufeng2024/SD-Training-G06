@@ -1,7 +1,7 @@
 import type { DB } from '../infra/db.js';
 import type { Limits } from './config.js';
 import { AppError } from './errors.js';
-import { isRegistrationClosed } from './rules.js';
+import { isRegistrationClosed, nextWaitlistSeq } from './rules.js';
 import type { ActivityStatus, ActivityView, Registration, RegistrationStatus } from './types.js';
 
 interface ActivityRow {
@@ -87,7 +87,7 @@ export class ActivityService {
     return toActivityView(row);
   }
 
-  /** 同学报名：截止/关闭检查 → 名额检查 → 写入已报名记录。 */
+  /** 同学报名：截止/关闭检查 → 有名额写已报名；满员写候补并分配候补序号。 */
   register(activityId: number, memberId: string): Registration {
     const activity = this.getActivityView(activityId);
     if (
@@ -100,12 +100,39 @@ export class ActivityService {
       throw new AppError(409, 'registration_closed', '报名已截止或已关闭');
     }
     if (activity.confirmedCount >= activity.capacity) {
-      throw new AppError(409, 'activity_full', '活动名额已满，候补功能尚未开放');
+      const seqs = this.db
+        .prepare(`SELECT waitlist_seq FROM registrations WHERE activity_id = ? AND status = 'waitlisted' ORDER BY waitlist_seq`)
+        .all(activityId) as Array<{ waitlist_seq: number }>;
+      const nextSeq = nextWaitlistSeq(seqs.map((r) => r.waitlist_seq));
+      const info = this.db
+        .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'waitlisted', ?, ?)`)
+        .run(activityId, memberId, nextSeq, this.now().toISOString());
+      return this.getRegistration(Number(info.lastInsertRowid));
     }
     const info = this.db
       .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'confirmed', NULL, ?)`)
       .run(activityId, memberId, this.now().toISOString());
     return this.getRegistration(Number(info.lastInsertRowid));
+  }
+
+  /** 组织者手动关闭报名：状态置为 closed，已存在的报名与候补记录保持原状。 */
+  closeActivity(activityId: number): ActivityView {
+    this.getActivityView(activityId);
+    this.db.prepare(`UPDATE activities SET status = 'closed' WHERE id = ? AND status <> 'closed'`).run(activityId);
+    return this.getActivityView(activityId);
+  }
+
+  /** 组织者查看完整名单：已报名在前、候补按序号在后；不含已取消的记录。 */
+  listRegistrations(activityId: number): Registration[] {
+    this.getActivityView(activityId);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM registrations
+         WHERE activity_id = ? AND status IN ('confirmed', 'waitlisted')
+         ORDER BY CASE status WHEN 'confirmed' THEN 0 ELSE 1 END, waitlist_seq ASC, id ASC`,
+      )
+      .all(activityId) as RegistrationRow[];
+    return rows.map(toRegistration);
   }
 
   getRegistration(registrationId: number): Registration {
