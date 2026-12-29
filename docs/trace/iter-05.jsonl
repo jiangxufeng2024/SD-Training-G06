@@ -8,3 +8,4 @@
 {"t":"2026-12-29T09:57:40+08:00","iter":5,"who":"human","kind":"correction","text":"变异还原后要 grep 确认 findRegistration(activityId, memberId) 与 >= activity.capacity 两处都在，别靠印象。","h":"dabbdaa7caa4cda8"}
 {"t":"2026-12-29T09:57:50+08:00","iter":5,"who":"agent","kind":"tool","tool":"write","cmd":"3 次变异（删查重、>= 改 >、查重条件改 nobody）并还原","result":"ok","h":"578c87e318c0f699"}
 {"t":"2026-12-29T01:58:27.542Z","iter":5,"who":"system","kind":"verify","cmd":"ac-coverage --iter 5","result":"green","waived":1,"waiver":"AC-2.7 红证据 → 单线程同步 SQLite 下两条报名天然串行，迭代 3 的同步实现已满足并发结果、本轮无法先红；AC-2.7 的断言改由变异 2 与「confirmed 恰 30 条」反向验证","h":"bc0e34904a5533c2"}
+{"t":"2026-12-29T05:38:24.981Z","iter":5,"who":"system","kind":"verify","cmd":"ac-coverage --iter 5","result":"green","waived":1,"waiver":"AC-2.7 红证据 → 单线程同步 SQLite 下两条报名天然串行，迭代 3 的同步实现已满足并发结果、本轮无法先红；AC-2.7 的断言改由变异 2 与「confirmed 恰 30 条」反向验证","h":"e0c821e6fcf16bc4"}

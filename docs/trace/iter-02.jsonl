@@ -9,3 +9,4 @@
 {"t":"2026-12-29T09:51:40+08:00","iter":2,"who":"human","kind":"correction","text":"容量变异不能只把 positive 删掉就完：数据库 CHECK 会兜住变成 500，看的是有没有从 400 变红；变异要写清楚是 500≠400。","h":"da3c77f56f556644"}
 {"t":"2026-12-29T09:51:50+08:00","iter":2,"who":"agent","kind":"tool","tool":"write","cmd":"两次变异（截止判定 >=→>、容量校验 positive→min(-100)）并还原","result":"ok","h":"595fdf83611343a0"}
 {"t":"2026-12-29T02:01:10.931Z","iter":2,"who":"system","kind":"verify","cmd":"ac-coverage --iter 2","result":"green","waived":0,"h":"7283e198d3542112"}
+{"t":"2026-12-29T05:38:21.400Z","iter":2,"who":"system","kind":"verify","cmd":"ac-coverage --iter 2","result":"green","waived":0,"h":"b12f365d84447bf7"}

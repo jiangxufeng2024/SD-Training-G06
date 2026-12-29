@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "第 6 组《软件开发项目实训》——校园图书借阅管理系统",
+  "description": "第 6 组《软件开发项目实训》——社团活动报名与候补系统",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
