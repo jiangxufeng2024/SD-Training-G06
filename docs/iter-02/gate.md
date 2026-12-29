@@ -2,110 +2,110 @@
 
 ## A · AI 起草
 
-### A0 本轮加什么
+### A0 本轮取自哪些用户故事
 
-- 本轮故事：US-1《管理员录入图书》、US-2《读者提交借阅申请》
-- 本轮场景：AC-1.1、AC-1.2、AC-2.1、AC-2.2、AC-2.3（共 5 条）
-- 一句话：把「管理员录入一本有库存的书 → 读者提交借阅申请 → 可借数 -1、生成待审批记录」这条垂直切片打通；同时把「馆藏数 0」「无库存」「在借达上限 3 本」三条拒绝路径立住。
-- 本轮不碰：审批（迭代 3）、归还/续借（迭代 5）、按状态筛选与逾期标记（迭代 6）。`GET /api/borrows` 本轮只提供「看自己的全部记录」作为 AC-2.2 / AC-2.3 的观察口，不加筛选、分页与 overdue 字段。
+- 本轮故事：US-1《发布与关闭活动》（只取「发布」）、US-2《同学报名与满员候补》（只取「有名额时报名成功」「截止后拒绝」）
+- 本轮场景：AC-1.1、AC-1.2、AC-2.1、AC-2.3（共 4 条，照抄 PRD §6 编号）
+- 一句话：把「组织者发布一个有容量和截止时间的活动 → 同学报名 → 已报名数 +1」这条垂直切片打通；同时把「容量 0 或负数被拒」「报名截止后被拒」两条拒绝路径立住。
+- 本轮不碰：关闭报名与越权（迭代 3）、满员进候补（迭代 3）、重复报名与并发（迭代 4）、取消递补与每人限报 2 场（迭代 5/6）。满员时本轮先返回 409 `activity_full`，迭代 3 改为候补队列。
+- 状态取值约定（PRD 用中文，代码用英文）：活动状态 `open` = 报名中、`closed` = 已关闭；报名状态 `confirmed` = 已报名、`waitlisted` = 候补中、`cancelled` = 已取消。
+- 身份约定：请求头 `x-user-id` + `x-user-role`（`member` = 同学、`organizer` = 组织者），缺任一或角色非法返回 401 `unauthorized`。
 
-### A1 场景明细
+### A1 判据（一个场景一段）
 
-#### AC-1.1　录入图书成功
-
-- **类型**：正常
-- **级别**：L2
-- **Given**：管理员已登录（请求头 `x-user-id: admin-1`、`x-user-role: admin`）；库里没有 ISBN=9787111000001 的图书
-- **When**：管理员向 `POST /api/books` 提交 `{ "title": "软件工程导论", "isbn": "9787111000001", "totalCopies": 2 }`
-- **Then**：返回 201 且 `book.id > 0`、`book.totalCopies = 2`、`book.availableCopies = 2`；`GET /api/books?isbn=9787111000001` 返回的 `items` 恰有 1 条、`title = 软件工程导论`、`availableCopies = 2`（「可借数为 2」「按 ISBN 能查到该书」）
-- **测试**：tests/iter02.test.ts:42
-
-#### AC-1.2　馆藏数为零或负数被拒
-
-- **类型**：边界
-- **级别**：L3
-- **Given**：管理员已登录；库里没有任何图书
-- **When**：管理员向 `POST /api/books` 提交 `{ "title": "空库存书", "isbn": "9787111000002", "totalCopies": 0 }`
-- **Then**：返回 400，响应 `message` 含「馆藏数必须为正整数」；随后 `GET /api/books` 返回 `items` 长度为 0（库中图书数仍为 0）
-- **测试**：tests/iter02.test.ts:59
-
-#### AC-2.1　借阅有库存的图书成功
+#### AC-1.1　组织者发布活动成功
 
 - **类型**：正常
+- **Given**：组织者已登录（`x-user-id: org-1`、`x-user-role: organizer`）；系统里还没有任何活动
+- **When**：组织者向 `POST /api/activities` 提交 `{ "title": "迎新晚会", "capacity": 30, "deadline": "2026-12-31T18:00:00+08:00" }`
+- **Then**：返回 201；`activity.id > 0`、`title = 迎新晚会`、`capacity = 30`、`status = open`、`confirmedCount = 0`、`waitlistCount = 0`，`deadline` 与提交的是同一时刻（`Date.parse` 相等）；`GET /api/activities` 返回 `items` 恰有 1 条、`title = 迎新晚会`、`status = open`
 - **级别**：L2
-- **Given**：读者 A 已登录（`x-user-id: reader-a`、`x-user-role: reader`）；已录入《软件工程导论》（ISBN 9787111000001，馆藏 2，可借 2）；A 当前没有借阅记录
-- **When**：A 向 `POST /api/borrows` 提交 `{ "bookId": 1 }`
-- **Then**：返回 201；`record.status = pending`（待审批）、`record.readerId = reader-a`、`record.bookId = 1`；`GET /api/borrows`（A 的身份）`items` 长度 1；`GET /api/books?isbn=9787111000001` 的 `availableCopies = 1`（可借数由 2 变 1）
 - **测试**：tests/iter02.test.ts:71
 
-#### AC-2.2　无库存时借阅被拒
-
-- **类型**：异常
-- **级别**：L3
-- **Given**：读者 A 已登录；已录入《仅一本》（馆藏 1）；A 已成功借走 1 本，该书可借数为 0；读者 B 已登录且没有记录
-- **When**：B 向 `POST /api/borrows` 提交 `{ "bookId": 1 }`
-- **Then**：返回 409，`reason = no_stock`，`message` 含「无可借库存」；B 的 `GET /api/borrows` 返回 `items` 长度 0；`GET /api/books?isbn=9787111000003` 的 `availableCopies` 仍为 0
-- **测试**：tests/iter02.test.ts:89
-
-#### AC-2.3　达到同时在借上限后被拒
+#### AC-1.2　容量为零或负数被拒
 
 - **类型**：边界
+- **Given**：组织者已登录；系统里还没有任何活动
+- **When**：组织者向 `POST /api/activities` 提交容量 `0`；再提交容量 `-1`
+- **Then**：两次都返回 400，`message` 含「容量必须为正整数」；随后 `GET /api/activities` 返回 `items` 长度为 0（活动总数仍为 0）
 - **级别**：L3
-- **Given**：读者 A 已登录；库里有 4 本各 1 册的图书（书一~书四，可借数均为 1）；A 已成功提交前 3 本的借阅申请（3 条未归还记录，状态均为 pending）
-- **When**：A 向 `POST /api/borrows` 提交 `{ "bookId": 4 }`（第 4 条申请）
-- **Then**：返回 409，`reason = borrow_limit`，`message` 含「最多同时借 3 本」；A 的 `GET /api/borrows` 的 `items` 长度仍为 3；`GET /api/books?isbn=9787111000014` 的 `availableCopies` 仍为 1
-- **测试**：tests/iter02.test.ts:106
+- **测试**：tests/iter02.test.ts:92
 
-**本轮不变式**：任何被拒绝的借阅申请（no_stock / borrow_limit）不得改变任何一行 `books.available_copies` 或 `borrow_records`；`available_copies` 永远在 `[0, total_copies]` 内。
+#### AC-2.1　有名额时报名成功
+
+- **类型**：正常
+- **Given**：活动「迎新晚会」容量 30、截止 2026-12-31 18:00（+08:00），当前时间 2026-12-31 09:00；已有 29 位同学（`seed-1`…`seed-29`）状态为已报名；同学 A（`x-user-id: member-a`、`x-user-role: member`）未报名该活动
+- **When**：A 向 `POST /api/activities/1/registrations` 提交 `{}`
+- **Then**：返回 201；`registration.status = confirmed`、`memberId = member-a`、`activityId = 1`、`waitlistSeq = null`；`GET /api/activities` 中该活动 `confirmedCount = 30`、`waitlistCount = 0`
+- **级别**：L2
+- **测试**：tests/iter02.test.ts:107
+
+#### AC-2.3　报名已截止后报名被拒（已关闭分支随 AC-1.4 在迭代 3 验）
+
+- **类型**：边界
+- **Given**：活动「迎新晚会」截止时间 2026-12-31 18:00（+08:00）；同学 A 未报名该活动
+- **When**：把当前时间拨到截止时刻 `18:00:00` 整，A 报名；再把时间拨到 `18:00:01`，A 报名；最后拨回截止前 1 秒 `17:59:59`，A 报名
+- **Then**：前两次都返回 409，`reason = registration_closed`、`message` 含「报名已截止」；此时 `GET /api/activities` 中该活动 `confirmedCount = 0`、`waitlistCount = 0`（不产生报名记录）；第三次（截止前 1 秒）返回 201、`status = confirmed`
+- **级别**：L3
+- **测试**：tests/iter02.test.ts:128
+
+**本轮不变式**：任何被拒绝的报名（`registration_closed`、`activity_full`、参数非法）不得新增 `registrations` 行，也不得改变 `activities` 行；`confirmedCount` 永远不超过 `capacity`。截止判定用 `now >= deadline`（截止时刻整点即算截止），时间一律按 ISO 8601 带时区字符串解析。
 
 ### A2 本轮不做什么
 
-- 不做审批通过/驳回接口（`POST /api/borrows/:id/approve|reject` 返回 404）
-- 不做归还、续借（迭代 5）
-- 不做按 status 筛选、分页、overdue 字段（迭代 6）
-- 不做管理员/读者登录鉴权（本轮只按请求头识别身份；角色不符返回 403 的场景排在迭代 3 的 AC-3.3，本轮不写它的测试）
-- 不做同一本书重复申请的限制（见 A2b 灰区）
+| 砍掉的 | 谁的什么需求这轮没被满足 |
+|---|---|
+| 满员进候补（AC-2.5、AC-2.6） | 满员后报名的同学这轮只能拿到 409，进不了候补队列（迭代 3 补） |
+| 关闭报名与越权拒绝（AC-1.3、AC-1.4） | 组织者这轮还不能手动关闭报名；同学调发布接口这轮也还没被拦（迭代 3 补） |
+| 完整名单与我的记录（AC-4.1–4.3） | 组织者这轮看不到报名名单，同学也查不了自己的记录（迭代 3/6 补） |
+| 重复报名、并发、限报 2 场、取消递补 | 本轮不做（迭代 4/5/6 补） |
 
-### A2b 灰区
+### A2b 新增场景申请（本轮无）
 
-- **同一读者对同一本书提交两条申请**：AC 未规定，本轮按「允许，但同样受在借上限 3 本约束」实现；如果后续要禁，需新增场景并在迭代 3 前改这里。
-- **管理员能不能借书**：PRD 权限矩阵只写了管理员「录入/查看/审批」，本轮约定 `POST /api/borrows` 仅 reader 角色可用，管理员调用返回 403（本轮不写测试，迭代 3 的权限测试补上）。
-- **ISBN 是否唯一**：PRD 未要求唯一，本轮不建唯一索引，相同 ISBN 可以录入多条。
+| 想补的情况 | 为什么 PRD 当时没想到 | 建议编号 | 学生确认 |
+|---|---|---|---|
+| （无） | | | |
 
-### A3 变异计划（反向验证）
+### A3 反向验证（变异）
 
-- 变异点 1：`src/domain/library.ts` 里 `submitBorrow` 的库存判断 `book.availableCopies <= 0` 改成 `book.availableCopies < 0`（无库存不再被拒）。
-  - 预期：AC-2.2 变红（返回 201 而非 409）；改回后 AC-2.2 变绿。
-- 变异点 2：`src/domain/library.ts` 的在借上限判断 `activeCount >= limits.maxActiveBorrows` 改成 `activeCount > limits.maxActiveBorrows`（off-by-one）。
-  - 预期：AC-2.3 变红（第 4 条被放行）；改回后 AC-2.3 变绿。
-- 记录方式：`spot-check --iter 2` 的 `{test}` 占位符指向 `tests/iter02.test.ts`，结果写进 `docs/iter-02/evidence.md` 与 `docs/iter-02/spot-check-*.md`。
+- 变异点 1：`src/domain/rules.ts` 的 `isRegistrationClosed` 里 `nowMs >= deadlineMs` 改成 `nowMs > deadlineMs`（截止时刻整点不再算截止）。
+  - 预期：AC-2.3 变红（截止时刻那次报名返回 201 而不是 409）；还原后变绿。
+- 变异点 2：`src/domain/schemas.ts` 的 `capacity` 校验 `.positive(...)` 改成 `.min(-100, ...)`（容量 0 与 -1 被放行）。
+  - 预期：AC-1.2 变红（容量 0 的发布返回 201 而不是 400）；还原后变绿。
+
+---
 
 ## B · 学生审核
 
 ### B1 逐条批注
 
-- B-AC-1.1 已核对，无改动（21:30）
-#### B-AC-1.2
-- **判断**：改
-- **我改了什么**：把验收口径写死为「400 + message 含『馆藏数必须为正整数』+ 随后 GET /api/books 的 items 长度为 0」
-- **为什么**：只写「请求被拒」分不清是参数校验失败还是路由 404，测试没法定点断言
-- B-AC-2.1 已核对，无改动（21:31）
-- B-AC-2.2 已核对，无改动（21:31）
-#### B-AC-2.3
-- **判断**：改
-- **我改了什么**：把第 4 条申请限定为对「另一本可借数为 1 的书（书四）」提交，并写明 3 条已有记录都是 pending
-- **为什么**：如果第 4 条还借已借过的书，就分不清是被上限拦住还是被同书限制拦住，判据会失真
+- B-AC-1.1 已核对，无改动（09:31）。补一句：deadline 要求带时区（`+08:00`），避免「18:00 是北京时间还是 UTC」扯皮。
+- B-AC-1.2 已核对，无改动（09:31）。0 与 -1 两个值都验，负数不能被 `positive` 漏放。
+- B-AC-2.1 已核对，无改动（09:32）。已报名数从 29 变 30 要能在 `GET /api/activities` 上看到，不能只看报名返回值。
+- B-AC-2.3 已核对，无改动（09:32）。截止时刻整点算截止、截止前 1 秒还能报，两侧都要判。
+
+**反盖章**：逐条核对后确认 AI 未脑补，理由是 4 条 Then 都能在 PRD §6 对应编号的 Then 里找到原句（状态、人数、提示文案），接口路径与错误码属于闸门允许补充的入口形态，且没有新增 PRD 之外的功能。
 
 ### B2 本轮我的判断
 
-- 灰区 1（同一本书重复申请）：判据没写，同意 AI 的「允许、但受在借上限 3 本约束」的临时口径——不然还要新增场景，本轮容量不够；已让 AI 记在 A2b，后面要禁再补场景。
-- 灰区 2（管理员借书）：同意仅 reader 可调 `POST /api/borrows`。本轮没写越权测试，迭代 3 的 AC-3.3 会把「角色不符返回 403」立住。
-- 我认为 A 区 5 条都从 PRD 照抄，没有脑补：AC-1.1/1.2 对应 US-1，AC-2.1/2.2/2.3 对应 US-2，Given/When/Then 与 `docs/grill/group-06-grill-20261228-2105-校园图书借阅管理系统.md` 的 decisions 一致。
-- 最危险的点是 AC-2.3 的 off-by-one（3 本上限），已要求 A3 变异点 2 专门打它。
+- **AI 最可能脑补的一处是**：把「已关闭」的分支也塞进本轮 AC-2.3（关闭报名是迭代 3 的 AC-1.4），或者把 `activity_full` 当成永久的错误码。逐条核对后确认 AI 未脑补：A1/A2 已写明本轮只验「已截止」分支，`activity_full` 只是迭代 3 之前的临时行为。
+- **我特意加严的一条是**：AC-2.3 的 Given 把「截止前 1 秒」也纳入验证——本以为只要验截止后被拒，实际发现如果不验另一侧，`isRegistrationClosed` 永远返回 true 也能过测试。
 
 ### B3 批准
 
-> 判据岗签字：江旭丰　2026-12-28 21:32
-> （签字行由 `node tools/approve.mjs 2 --by 江旭丰` 生成，绑定 A 区摘要）
+<!-- gate-approval: 由 /approve 命令写入，学生勿手动编辑 -->
 
-<!-- gate-approval v1 h:ba812fd27317acd9 t:2026-12-28 21:33 by:江旭丰 -->
+---
+
+## 开工前自检（学生做，AI 只读）
+
+- [x] A1 每个场景都是独立一段、六行齐全
+- [x] A1 每条 Then 都是机器能判的，没有 L1 混进来
+- [x] A1 每条都指到了测试文件
+- [x] A2 每一行都写了「谁的什么需求没被满足」
+- [x] A3 写了变异方法和预期变红的场景编号
+- [x] B1 每个 `B-AC-n.m` 都有判断与理由
+- [x] B2 写清了 AI 可能脑补的一处
+- [x] 批准标记由 `node tools/approve.mjs 2 --by 江旭丰` 生成，与 A 区内容匹配
+
+<!-- gate-approval v1 h:85b83b93d7a3d9a5 t:2026-12-29 09:50 by:江旭丰 -->

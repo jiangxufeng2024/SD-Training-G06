@@ -4,16 +4,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildApp, type App } from '../src/app.js';
 
-const admin = { 'x-user-id': 'admin-1', 'x-user-role': 'admin' };
-const readerA = { 'x-user-id': 'reader-a', 'x-user-role': 'reader' };
-const readerB = { 'x-user-id': 'reader-b', 'x-user-role': 'reader' };
+const organizer = { 'x-user-id': 'org-1', 'x-user-role': 'organizer' };
+const memberA = { 'x-user-id': 'member-a', 'x-user-role': 'member' };
+const member = (id: string) => ({ 'x-user-id': id, 'x-user-role': 'member' });
+
+const DEADLINE = '2026-12-31T18:00:00+08:00';
 
 let app: App;
 let dbPath: string;
+let nowMs: number;
 
 beforeEach(async () => {
-  dbPath = path.join(os.tmpdir(), `lib-iter02-${Date.now()}-${Math.random().toString(36).slice(2)}.sqlite`);
-  app = await buildApp({ dbPath });
+  dbPath = path.join(os.tmpdir(), `activity-iter02-${Date.now()}-${Math.random().toString(36).slice(2)}.sqlite`);
+  nowMs = Date.parse('2026-12-31T09:00:00+08:00');
+  app = await buildApp({ dbPath, now: () => new Date(nowMs) });
 });
 
 afterEach(async () => {
@@ -21,106 +25,134 @@ afterEach(async () => {
   fs.rmSync(dbPath, { force: true });
 });
 
-function addBook(payload: Record<string, unknown>, headers: Record<string, string> = admin) {
-  return app.inject({ method: 'POST', url: '/api/books', headers, payload });
+function payload(overrides: Record<string, unknown> = {}) {
+  return { title: '迎新晚会', capacity: 30, deadline: DEADLINE, ...overrides };
 }
 
-function borrow(bookId: number, headers: Record<string, string> = readerA) {
-  return app.inject({ method: 'POST', url: '/api/borrows', headers, payload: { bookId } });
+function createActivity(body: Record<string, unknown> = payload(), headers: Record<string, string> = organizer) {
+  return app.inject({ method: 'POST', url: '/api/activities', headers, payload: body });
 }
 
-function listBorrows(headers: Record<string, string> = readerA) {
-  return app.inject({ method: 'GET', url: '/api/borrows', headers });
+function listActivities(headers: Record<string, string> = organizer) {
+  return app.inject({ method: 'GET', url: '/api/activities', headers });
 }
 
-function getBooks(query = '', headers: Record<string, string> = readerA) {
-  return app.inject({ method: 'GET', url: `/api/books${query}`, headers });
+function register(activityId: number, headers: Record<string, string> = memberA) {
+  return app.inject({ method: 'POST', url: `/api/activities/${activityId}/registrations`, headers, payload: {} });
 }
 
-describe('迭代 2 · 图书录入与读者借阅申请', () => {
-  // @ac AC-1.1
-  it('AC-1.1 管理员录入图书成功：新增 1 条记录、可借数为 2、按 ISBN 可查', async () => {
-    const res = await addBook({ title: '软件工程导论', isbn: '9787111000001', totalCopies: 2 });
+async function seedConfirmed(activityId: number, count: number) {
+  for (let i = 1; i <= count; i++) {
+    const res = await register(activityId, member(`seed-${i}`));
     expect(res.statusCode).toBe(201);
-    const body = res.json() as { book: { id: number; title: string; availableCopies: number; totalCopies: number } };
-    expect(body.book.id).toBeGreaterThan(0);
-    expect(body.book.totalCopies).toBe(2);
-    expect(body.book.availableCopies).toBe(2);
+  }
+}
 
-    const q = await getBooks('?isbn=9787111000001');
-    expect(q.statusCode).toBe(200);
-    const found = q.json() as { items: Array<{ title: string; availableCopies: number }> };
-    expect(found.items).toHaveLength(1);
-    expect(found.items[0].title).toBe('软件工程导论');
-    expect(found.items[0].availableCopies).toBe(2);
+interface ActivityBody {
+  id: number;
+  title: string;
+  capacity: number;
+  deadline: string;
+  status: string;
+  confirmedCount: number;
+  waitlistCount: number;
+}
+
+interface RegistrationBody {
+  id: number;
+  activityId: number;
+  memberId: string;
+  status: string;
+  waitlistSeq: number | null;
+}
+
+describe('迭代 1 · 发布活动与报名垂直切片', () => {
+  // @ac AC-1.1
+  it('AC-1.1 组织者发布活动成功：新增 1 个报名中的活动，已报名 0、候补 0', async () => {
+    const res = await createActivity();
+    expect(res.statusCode).toBe(201);
+    const { activity } = res.json() as { activity: ActivityBody };
+    expect(activity.id).toBeGreaterThan(0);
+    expect(activity.title).toBe('迎新晚会');
+    expect(activity.capacity).toBe(30);
+    expect(activity.status).toBe('open');
+    expect(activity.confirmedCount).toBe(0);
+    expect(activity.waitlistCount).toBe(0);
+    expect(Date.parse(activity.deadline)).toBe(Date.parse(DEADLINE));
+
+    const list = await listActivities();
+    expect(list.statusCode).toBe(200);
+    const items = (list.json() as { items: ActivityBody[] }).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.title).toBe('迎新晚会');
+    expect(items[0]?.status).toBe('open');
   });
 
   // @ac AC-1.2
-  it('AC-1.2 馆藏数为 0 被拒：提示「馆藏数必须为正整数」、库中图书数仍为 0', async () => {
-    const res = await addBook({ title: '空库存书', isbn: '9787111000002', totalCopies: 0 });
-    expect(res.statusCode).toBe(400);
-    const body = res.json() as { reason: string; message: string };
-    expect(body.message).toContain('馆藏数必须为正整数');
+  it('AC-1.2 容量为 0 或 -1 被拒：提示「容量必须为正整数」、活动总数仍为 0', async () => {
+    const zero = await createActivity(payload({ capacity: 0 }));
+    expect(zero.statusCode).toBe(400);
+    expect((zero.json() as { message: string }).message).toContain('容量必须为正整数');
 
-    const q = await getBooks();
-    expect(q.statusCode).toBe(200);
-    expect((q.json() as { items: unknown[] }).items).toHaveLength(0);
+    const negative = await createActivity(payload({ capacity: -1 }));
+    expect(negative.statusCode).toBe(400);
+    expect((negative.json() as { message: string }).message).toContain('容量必须为正整数');
+
+    const list = await listActivities();
+    expect(list.statusCode).toBe(200);
+    expect((list.json() as { items: ActivityBody[] }).items).toHaveLength(0);
   });
 
   // @ac AC-2.1
-  it('AC-2.1 借阅有库存的图书成功：生成待审批记录且可借数由 2 变 1', async () => {
-    await addBook({ title: '软件工程导论', isbn: '9787111000001', totalCopies: 2 });
-    const res = await borrow(1);
+  it('AC-2.1 有名额时报名成功：状态为已报名、已报名数 29→30、候补数不变', async () => {
+    const created = await createActivity();
+    const activityId = (created.json() as { activity: ActivityBody }).activity.id;
+    await seedConfirmed(activityId, 29);
+
+    const res = await register(activityId);
     expect(res.statusCode).toBe(201);
-    const record = (res.json() as { record: { id: number; status: string; readerId: string; bookId: number } }).record;
-    expect(record.status).toBe('pending');
-    expect(record.readerId).toBe('reader-a');
-    expect(record.bookId).toBe(1);
+    const { registration } = res.json() as { registration: RegistrationBody };
+    expect(registration.status).toBe('confirmed');
+    expect(registration.memberId).toBe('member-a');
+    expect(registration.activityId).toBe(activityId);
+    expect(registration.waitlistSeq).toBeNull();
 
-    const mine = await listBorrows();
-    expect(mine.statusCode).toBe(200);
-    expect((mine.json() as { items: unknown[] }).items).toHaveLength(1);
-
-    const books = await getBooks('?isbn=9787111000001');
-    expect((books.json() as { items: Array<{ availableCopies: number }> }).items[0].availableCopies).toBe(1);
-  });
-
-  // @ac AC-2.2
-  it('AC-2.2 无库存时借阅被拒：提示「无可借库存」、记录仍为 0、可借数仍为 0', async () => {
-    await addBook({ title: '仅一本', isbn: '9787111000003', totalCopies: 1 });
-    expect((await borrow(1, readerA)).statusCode).toBe(201);
-
-    const res = await borrow(1, readerB);
-    expect(res.statusCode).toBe(409);
-    const body = res.json() as { reason: string; message: string };
-    expect(body.reason).toBe('no_stock');
-    expect(body.message).toContain('无可借库存');
-
-    const mine = await listBorrows(readerB);
-    expect((mine.json() as { items: unknown[] }).items).toHaveLength(0);
-    const books = await getBooks('?isbn=9787111000003');
-    expect((books.json() as { items: Array<{ availableCopies: number }> }).items[0].availableCopies).toBe(0);
+    const list = await listActivities();
+    const items = (list.json() as { items: ActivityBody[] }).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.confirmedCount).toBe(30);
+    expect(items[0]?.waitlistCount).toBe(0);
   });
 
   // @ac AC-2.3
-  it('AC-2.3 达到同时在借上限 3 本后被拒：第 4 条被拒、已有 3 条不变、书可借数不变', async () => {
-    await addBook({ title: '书一', isbn: '9787111000011', totalCopies: 1 });
-    await addBook({ title: '书二', isbn: '9787111000012', totalCopies: 1 });
-    await addBook({ title: '书三', isbn: '9787111000013', totalCopies: 1 });
-    await addBook({ title: '书四', isbn: '9787111000014', totalCopies: 1 });
-    expect((await borrow(1)).statusCode).toBe(201);
-    expect((await borrow(2)).statusCode).toBe(201);
-    expect((await borrow(3)).statusCode).toBe(201);
+  it('AC-2.3 报名已截止后报名被拒：截止时刻整点即拒、不产生记录、人数不变', async () => {
+    const created = await createActivity();
+    const activityId = (created.json() as { activity: ActivityBody }).activity.id;
 
-    const res = await borrow(4);
-    expect(res.statusCode).toBe(409);
-    const body = res.json() as { reason: string; message: string };
-    expect(body.reason).toBe('borrow_limit');
-    expect(body.message).toContain('最多同时借 3 本');
+    // 截止时刻整点（2026-12-31 18:00:00 +08:00）就算已截止
+    nowMs = Date.parse('2026-12-31T18:00:00+08:00');
+    const atDeadline = await register(activityId);
+    expect(atDeadline.statusCode).toBe(409);
+    const body = atDeadline.json() as { reason: string; message: string };
+    expect(body.reason).toBe('registration_closed');
+    expect(body.message).toContain('报名已截止');
 
-    const mine = await listBorrows();
-    expect((mine.json() as { items: unknown[] }).items).toHaveLength(3);
-    const books = await getBooks('?isbn=9787111000014');
-    expect((books.json() as { items: Array<{ availableCopies: number }> }).items[0].availableCopies).toBe(1);
+    // 截止之后 1 秒同样被拒
+    nowMs = Date.parse('2026-12-31T18:00:01+08:00');
+    const afterDeadline = await register(activityId);
+    expect(afterDeadline.statusCode).toBe(409);
+    expect((afterDeadline.json() as { reason: string }).reason).toBe('registration_closed');
+
+    // 两次拒绝后：不产生记录，人数不变
+    const after = await listActivities();
+    const afterItems = (after.json() as { items: ActivityBody[] }).items;
+    expect(afterItems[0]?.confirmedCount).toBe(0);
+    expect(afterItems[0]?.waitlistCount).toBe(0);
+
+    // 截止前 1 秒仍可报名（边界另一侧）
+    nowMs = Date.parse('2026-12-31T17:59:59+08:00');
+    const beforeDeadline = await register(activityId);
+    expect(beforeDeadline.statusCode).toBe(201);
+    expect((beforeDeadline.json() as { registration: RegistrationBody }).registration.status).toBe('confirmed');
   });
 });
