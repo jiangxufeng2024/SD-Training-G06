@@ -13,3 +13,9 @@
 1. **我让 agent 做了什么**：起草迭代 3（半天 3）闸门 A 区的 6 条场景（AC-1.3、AC-1.4、AC-2.5、AC-2.6、AC-4.1、AC-4.2），并写 `tests/iter03.test.ts`。
 2. **它错在哪**：B2 只写了「AI 可能脑补的一处」而没写反盖章的核对理由，`node tools/approve.mjs 3 --by 袁慧恩` 第一次被 checkB 拒（提示「全部标已核对/无改动时 B2 要写一句逐条核对的理由」）；另外 AC-4.2 第一版只打算断言 403，没打算断言响应体里不含他人信息。
 3. **我怎么发现的**：跑 `approve.mjs 3` 看到签字失败提示后，回 B2 补上「逐条核对后确认 AI 未脑补……」；再对照 PRD 权限矩阵的「不泄露他人信息」，给 `tests/iter03.test.ts` 补 `expect(body.items).toBeUndefined()` 与 `not.toContain('member-b')`，重新签字成功（时间 2026-12-29T09:54）。
+
+## 第 5 轮 · 袁慧恩
+
+1. **我让 agent 做了什么**：把 `register` 改成 `db.transaction(...).immediate()` 整体包住，加重复报名 409 翻译，并按 A3 做 3 次变异后还原。
+2. **它错在哪**：第一版把 `getActivityView(activityId)` 放在事务外、只把 INSERT 放进事务，等于查重和查名额之间仍有窗口（TOCTOU）；变异 1 改动的是 6 空格缩进的三行，第一次还原没核对缩进。
+3. **我怎么发现的**：对照闸门 A1 的「一个 IMMEDIATE 事务里完成 截止检查 → 查重 → 名额/候补写入」逐行读 `src/domain/activity-service.ts:86-118`，发现 `getActivityView` 在事务外，把它搬进 `run` 回调并改用 `.immediate()`；还原后跑 `grep -n "findRegistration(activityId, memberId)\|>= activity.capacity"` 确认两处都在，`pnpm verify` 得 `Tests  16 passed (16)`（时间 2026-12-29T09:57）。

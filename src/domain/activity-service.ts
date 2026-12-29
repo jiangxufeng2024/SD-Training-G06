@@ -87,32 +87,45 @@ export class ActivityService {
     return toActivityView(row);
   }
 
-  /** 同学报名：截止/关闭检查 → 有名额写已报名；满员写候补并分配候补序号。 */
+  /** 同学报名（幂等）：一个 IMMEDIATE 事务里完成 截止检查 → 查重 → 名额/候补写入。 */
   register(activityId: number, memberId: string): Registration {
-    const activity = this.getActivityView(activityId);
-    if (
-      isRegistrationClosed({
-        status: activity.status,
-        deadlineMs: Date.parse(activity.deadline),
-        nowMs: this.now().getTime(),
-      })
-    ) {
-      throw new AppError(409, 'registration_closed', '报名已截止或已关闭');
-    }
-    if (activity.confirmedCount >= activity.capacity) {
-      const seqs = this.db
-        .prepare(`SELECT waitlist_seq FROM registrations WHERE activity_id = ? AND status = 'waitlisted' ORDER BY waitlist_seq`)
-        .all(activityId) as Array<{ waitlist_seq: number }>;
-      const nextSeq = nextWaitlistSeq(seqs.map((r) => r.waitlist_seq));
+    const run = this.db.transaction((): Registration => {
+      const activity = this.getActivityView(activityId);
+      if (
+        isRegistrationClosed({
+          status: activity.status,
+          deadlineMs: Date.parse(activity.deadline),
+          nowMs: this.now().getTime(),
+        })
+      ) {
+        throw new AppError(409, 'registration_closed', '报名已截止或已关闭');
+      }
+      // 同一同学对同一活动只保留 1 条记录（含已取消）：重复提交由应用层翻译成 409
+      if (this.findRegistration(activityId, memberId)) {
+        throw new AppError(409, 'already_registered', '已报名该活动');
+      }
+      if (activity.confirmedCount >= activity.capacity) {
+        const seqs = this.db
+          .prepare(`SELECT waitlist_seq FROM registrations WHERE activity_id = ? AND status = 'waitlisted' ORDER BY waitlist_seq`)
+          .all(activityId) as Array<{ waitlist_seq: number }>;
+        const nextSeq = nextWaitlistSeq(seqs.map((r) => r.waitlist_seq));
+        const info = this.db
+          .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'waitlisted', ?, ?)`)
+          .run(activityId, memberId, nextSeq, this.now().toISOString());
+        return this.getRegistration(Number(info.lastInsertRowid));
+      }
       const info = this.db
-        .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'waitlisted', ?, ?)`)
-        .run(activityId, memberId, nextSeq, this.now().toISOString());
+        .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'confirmed', NULL, ?)`)
+        .run(activityId, memberId, this.now().toISOString());
       return this.getRegistration(Number(info.lastInsertRowid));
-    }
-    const info = this.db
-      .prepare(`INSERT INTO registrations (activity_id, member_id, status, waitlist_seq, created_at) VALUES (?, ?, 'confirmed', NULL, ?)`)
-      .run(activityId, memberId, this.now().toISOString());
-    return this.getRegistration(Number(info.lastInsertRowid));
+    });
+    return run.immediate();
+  }
+
+  private findRegistration(activityId: number, memberId: string): RegistrationRow | undefined {
+    return this.db.prepare(`SELECT * FROM registrations WHERE activity_id = ? AND member_id = ?`).get(activityId, memberId) as
+      | RegistrationRow
+      | undefined;
   }
 
   /** 组织者手动关闭报名：状态置为 closed，已存在的报名与候补记录保持原状。 */
