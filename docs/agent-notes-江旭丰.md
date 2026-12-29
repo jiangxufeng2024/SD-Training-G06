@@ -19,3 +19,9 @@
 1. **我让 agent 做了什么**：起草迭代 5（半天 5）闸门 A 区的 2 条场景（AC-2.2、AC-2.7），写 `tests/iter05.test.ts`，并核对 AC-2.7 的并发断言。
 2. **它错在哪**：第一版 AC-2.7 的「总记录恰好 2 条」差点被写成「名单 `items` 长度为 2」（忘了 29 个种子会变成 31 条），并发测试第一版也写成先后两次 `await register(...)`，等于没并发。
 3. **我怎么发现的**：对着 PRD AC-2.7 的 Then 逐句拆：「恰好 2 条」限定的是 A、B 两人的记录，于是断言改为「名单 31 条 + A/B 各 1 条 + confirmed 恰 30 条」；把两次报名改成 `Promise.all` 同时发出。实现前跑到 AC-2.7 直接是绿的，意识到单线程同步实现天然满足并发结果，于是在闸门 A0 如实登记红豁免（不编假红），再签 `node tools/approve.mjs 5 --by 江旭丰`（时间 2026-12-29T09:57）。
+
+## 第 6 轮 · 江旭丰
+
+1. **我让 agent 做了什么**：实现限报 2 场检查（`register` 的第三道闸）、`cancel` 的取消 + 候补第 1 名递补 + 序号重排、`listMyRegistrations` 查询，并按 A3 做 4 次变异后还原。
+2. **它错在哪**：第一版 `countActiveByMember` 把该同学的全部记录都数进去（含 `cancelled`），AC-2.4 的尾巴「取消活动二后再报活动三」照样返回 409；另外 `countActiveByMember` 第一版放在 `src/domain/activity-service.ts:200` 之外、与 `findRegistration` 查重顺序写反了，先限报会先报「最多同时报 2 场」而不是「已报名该活动」。
+3. **我怎么发现的**：跑 `tests/iter06.test.ts` 时 AC-2.4 在「取消后重报」那步拿到 409，打开 `countActiveByMember` 的 SQL 发现少了 `status IN ('confirmed', 'waitlisted')` 条件，补上后重跑；再对照闸门 A0 的检查顺序「截止 → 重复 → 限报 → 名额」核对 `src/domain/activity-service.ts:100-113`，确认限报在查重之后，`pnpm verify` 得 `Tests  19 passed (19)`（时间 2026-12-29T10:00）。

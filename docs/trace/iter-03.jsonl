@@ -8,3 +8,4 @@
 {"t":"2026-12-29T09:56:00+08:00","iter":3,"who":"human","kind":"correction","text":"变异还原后要 grep 数一遍 4 处「无权限」守卫，别只靠替换成功就以为恢复了。","h":"95ca4d3a89754379"}
 {"t":"2026-12-29T09:57:00+08:00","iter":3,"who":"system","kind":"verify","cmd":"pnpm exec vitest run tests/iter02.test.ts tests/iter03.test.ts tests/unit/rules.test.ts","result":"green","note":"14 passed（4 次变异均还原）","h":"a754573859cc6bc7"}
 {"t":"2026-12-29T01:56:26.166Z","iter":3,"who":"system","kind":"verify","cmd":"ac-coverage --iter 3","result":"green","waived":0,"h":"238852b40efce469"}
+{"t":"2026-12-29T02:01:11.030Z","iter":3,"who":"system","kind":"verify","cmd":"ac-coverage --iter 3","result":"green","waived":0,"h":"2069b8d3c3742028"}
